@@ -3,8 +3,8 @@
 **PinchPy** is a Python library for Pinch Analysis, thermal process integration, and Heat Exchanger Network (HEN) synthesis.
 
 > [!NOTE]
-> **Current Status: Phases 1–8 complete — Stream model + validation (Phase 1), ΔTmin temperature shifting/intervals (Phase 2), heat cascade / pinch-point / utility-targeting engine (Phase 3), Composite Curve / Grand Composite Curve plotting (Phase 4), composite-curve area targeting (Phase 5), pinch-based HEN synthesis with a grid-diagram plot (Phase 6), synthetic dataset generation (Phase 7), and ANN surrogate modeling with fast OOD Guardrails (Phase 8).**
-> The HEN synthesis uses a bounded backtracking matcher (CP-rule stream splitting, current-temperature feasibility, partial-duty capping, tick-off preference, minimum partial-duty floor, split-depth cap) that reaches the exact Phase 3 minimum utility targets on simple problems and keeps exchanger counts in a sane range on harder ones (worst case cut from 122 to under 40 exchangers on 300 random test problems -- see `synthesis/network_design.py`); it can still land slightly above the Phase 3 targets on harder problems, since it only searches the maximum feasible duty per match rather than a full continuous optimization. It always issues a `RuntimeWarning` when that happens, and still closes the gap with a utility exchanger so no energy is ever lost. The Phase 7/8 ANN surrogate and its reported metrics were regenerated against this fixed matcher. UI/CLI (Phase 9) is planned future work.
+> **Current Status: Phases 1–12 merged for integration testing** — Process stream model (1), ΔTmin shifting & heat cascade / pinch targeting (2–3), composite curves & area targeting (4–5), pinch-based HEN synthesis with a grid-diagram plot (6), synthetic dataset generation and ANN surrogate modeling with fast OOD guardrails (7–8), a CLI and interactive Streamlit UI (9), Guthrie/Hall CAPEX & OPEX economics and CO2 tracking (10–11), and industrial retrofit diagnosis & planning plus downloadable engineering reports (12).
+> The HEN synthesis (Phase 6) uses a bounded backtracking matcher (CP-rule stream splitting, current-temperature feasibility, partial-duty capping, tick-off preference, minimum partial-duty floor, split-depth cap) that reaches the exact Phase 3 minimum utility targets on simple problems and keeps exchanger counts in a sane range on harder ones (worst case cut from 122 to under 40 exchangers on 300 random test problems -- see `synthesis/network_design.py`); it can still land slightly above the Phase 3 targets on harder problems, since it only searches the maximum feasible duty per match rather than a full continuous optimization. It always issues a `RuntimeWarning` when that happens, and still closes the gap with a utility exchanger so no energy is ever lost. The Phase 7/8 ANN surrogate and its reported metrics were regenerated against this fixed matcher; the Phases 9–12 branch's own, separate ML implementation was superseded by this one during the merge, since nothing in the UI/CLI/economics/retrofit code depends on it.
 
 ---
 
@@ -45,8 +45,8 @@ The `Stream` model enforces strict physical validation at initialization:
 ### Error Handling
 
 Validation failures raise explicit, descriptive exceptions:
-- `StreamValidationError` (subclass of `ValueError`): Raised when physical thermodynamic constraints are violated (e.g., $T_s \le T_t$ for a hot stream, $T_t \le T_s$ for a cold stream, $CP \le 0$, or unrecognised stream type).
-- `StreamTypeError` (subclass of `StreamValidationError` and `TypeError`): Raised when non-numeric or non-string parameters are passed (e.g., non-numeric temperatures or CP).
+- `StreamValidationError` (subclass of `ValueError`): Raised when physical thermodynamic constraints are violated.
+- `StreamTypeError` (subclass of `StreamValidationError` and `TypeError`): Raised when non-numeric or non-string parameters are passed.
 
 ---
 
@@ -75,92 +75,142 @@ $$Q = CP \times \Delta T$$
 ```python
 from pinchpy.models.stream import Stream
 
-# Define a hot stream (cooling from 180 °C to 80 °C)
-hot = Stream(
-    id="H1",
-    type="hot",
-    supply_temperature=180,
-    target_temperature=80,
-    cp=2.5,
-)
+hot = Stream(id="H1", type="hot", supply_temperature=180, target_temperature=80, cp=2.5)
+cold = Stream(id="C1", type="cold", supply_temperature=30, target_temperature=150, cp=3.0)
 
-# Define a cold stream (heating from 30 °C to 150 °C)
-cold = Stream(
-    id="C1",
-    type="cold",
-    supply_temperature=30,
-    target_temperature=150,
-    cp=3.0,
-)
-
-print(f"H1 ΔT = {hot.delta_T:.0f} °C")  # H1 ΔT = 100 °C
-print(f"H1 Q = {hot.Q:.0f} kW")        # H1 Q = 250 kW
-
-print(f"C1 ΔT = {cold.delta_T:.0f} °C")  # C1 ΔT = 120 °C
-print(f"C1 Q = {cold.Q:.0f} kW")        # C1 Q = 360 kW
-```
-
-A standalone executable script is located at `examples/stream_example.py`:
-
-```bash
-python examples/stream_example.py
+print(f"H1 ΔT = {hot.delta_T:.0f} °C, Q = {hot.Q:.0f} kW")
+print(f"C1 ΔT = {cold.delta_T:.0f} °C, Q = {cold.Q:.0f} kW")
 ```
 
 ---
 
 ## 6. ΔTmin Temperature Shifting & Intervals
 
-Before streams can be compared on a single scale, every hot stream is shifted down by $\Delta T_{min}/2$ and every cold stream is shifted up by $\Delta T_{min}/2$. This guarantees that any heat transfer feasible on the shifted scale respects the minimum approach temperature on the real scale.
+Before streams can be compared on a single scale, every hot stream is shifted down by $\Delta T_{min}/2$ and every cold stream is shifted up by $\Delta T_{min}/2$.
 
 ```python
 from pinchpy.analysis.temperature_intervals import shifted_temperatures, build_intervals
 
 temps = shifted_temperatures([hot, cold], delta_t_min=10)
-# -> sorted, de-duplicated shifted breakpoints, highest to lowest
-
 intervals = build_intervals([hot, cold], delta_t_min=10)
-# -> contiguous (high, low) temperature bands between those breakpoints
 ```
-
-`delta_t_min` must be strictly positive; non-positive values raise `ValueError`. An empty stream list returns an empty list rather than raising.
 
 ---
 
-## 7. Heat Cascade & Pinch-Point Targeting
+## 7. Heat Cascade & Pinch-Point Targeting (Phase 5)
 
-The heat cascade (Problem Table Algorithm) walks the shifted intervals from the highest temperature down, accumulating the net heat surplus/deficit of the streams active in each interval. Shifting that running total so its lowest point is exactly zero gives the **minimum hot utility**; the cascade's final value is then the **minimum cold utility**. The shifted temperature(s) where the cascade touches zero are the **pinch point(s)**.
+The heat cascade (Problem Table Algorithm) walks the shifted intervals from the highest temperature down, accumulating net heat balances. Shifting that running total so its lowest point is exactly zero yields the **minimum hot utility** ($Q_{H,min}$); the cascade's final value is the **minimum cold utility** ($Q_{C,min}$), and the zero-point is the **pinch point**.
 
 ```python
 from pinchpy.models.stream import Stream
 from pinchpy.analysis.pinch_point import utility_targets
 
-hot = Stream("H1", "hot", 180, 80, 2.0)
-cold = Stream("C1", "cold", 20, 150, 1.5)
+streams = [
+    Stream("H1", "hot", 170, 60, 3.0),
+    Stream("H2", "hot", 150, 30, 1.5),
+    Stream("C1", "cold", 20, 135, 2.0),
+    Stream("C2", "cold", 80, 140, 4.0),
+]
 
-result = utility_targets([hot, cold], delta_t_min=10)
+result = utility_targets(streams, delta_t_min=10)
 print(result)
 # {
-#   "minimum_hot_utility": 0.0,
-#   "minimum_cold_utility": 5.0,
-#   "pinch_shifted_temperature": 175.0,
-#   "pinch_hot_temperature": 180.0,
-#   "pinch_cold_temperature": 170.0,
-#   "pinch_shifted_temperatures": [175.0],
-#   "is_threshold_problem": True,
+#   "minimum_hot_utility": 20.0,
+#   "minimum_cold_utility": 60.0,
+#   "pinch_shifted_temperature": 85.0,
+#   "pinch_hot_temperature": 90.0,
+#   "pinch_cold_temperature": 80.0,
+#   "pinch_shifted_temperatures": [85.0],
+#   "heat_recovery": 450.0,
+#   "is_threshold_problem": False,
 # }
 ```
 
-- `pinch_shifted_temperatures` lists **every** shifted temperature at which the cascade reaches zero (a problem can have more than one pinch).
-- `is_threshold_problem` is `True` when one utility target is already zero — the reported "pinch" then sits at the extreme end of the temperature range rather than at an interior constraint, which is expected behaviour for threshold problems rather than an error.
-- Passing an empty stream list returns zero utilities and `None` for the pinch temperature fields instead of raising.
+---
 
-Composite-curve point data (for later plotting) is available via:
+## 8. Benchmark Validation (Phase 6)
+
+PinchPy is strictly validated against published literature benchmarks in [`docs/benchmarks.md`](docs/benchmarks.md) and [`pinchpy.analysis.benchmarks`](src/pinchpy/analysis/benchmarks.py):
+- **Ian C. Kemp (2007)**: 4-stream benchmark at $\Delta T_{min} = 10\,^\circ\text{C}$ and $20\,^\circ\text{C}$.
+- **G. Towler & R. Sinnott / B. Linnhoff et al. (1982)**: 4-stream benchmark at $\Delta T_{min} = 20\,^\circ\text{C}$.
+- **Robin Smith (2005)**: 2-stream benchmark (Table 16.1) at $\Delta T_{min} = 10\,^\circ\text{C}$.
+- **Lee, Masso & Rudd (1970) / Papoulias & Grossmann (1983)**: 4SP1 benchmark at $\Delta T_{min} = 20\,^\circ\text{C}$ and $10\,^\circ\text{C}$.
+
+All benchmark tests pass with exact numerical agreement (`tests/test_benchmarks.py`).
+
+---
+
+## 9. Dataset Generation (Phase 7)
+
+High-quality synthetic datasets obeying all thermodynamic laws can be generated directly using the exact pinch engine:
 
 ```python
-from pinchpy.analysis.composite_curves import composite_curve_data
+from pinchpy.ml.dataset import generate_dataset
 
-curves = composite_curve_data([hot, cold], delta_t_min=10)
-# {"hot_curve": [...], "cold_curve": [...]}  # cumulative-enthalpy vs. temperature points
+df = generate_dataset(n_cases=1000, seed=42, output_path="data/raw/pinch_dataset_1000.csv")
+print(df.shape)  # (1000, 46)
+```
+
+See [`notebooks/05_generate_ml_dataset.ipynb`](notebooks/05_generate_ml_dataset.ipynb) for an interactive walkthrough.
+
+---
+
+## 10. ANN Surrogate Model Training & Inference (Phase 8)
+
+Train a Multi-Layer Perceptron (ANN) to surrogate the pinch targeting engine for real-time target estimation:
+
+```python
+from sklearn.model_selection import train_test_split
+from pinchpy.ml.train import train_ann
+from pinchpy.ml.predict import predict_case, predict_targets
+from pinchpy.ml.evaluate import evaluate_regression
+
+X, y = df.iloc[:, :-3], df.iloc[:, -3:]
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+
+model = train_ann(X_train, y_train, hidden_layer_sizes=(128, 64), random_state=42)
+
+# Evaluate on test set (achieves R² > 0.90)
+y_pred = predict_targets(model, X_test)
+metrics = evaluate_regression(y_test, y_pred)
+print(f"R² Score: {metrics['r2']:.4f}")
+
+# Direct inference from Stream objects
+predicted = predict_case(model, streams, delta_t_min=10.0)
+print(predicted)
+```
+
+See [`notebooks/06_train_ml_model.ipynb`](notebooks/06_train_ml_model.ipynb) for model training, metrics breakdown, and parity plots.
+
+---
+
+## 11. Area Targeting & HEN Synthesis
+
+- **Area Targeting**: `pinchpy.analysis.area_target.area_target(streams, delta_t_min, U)`
+- **HEN Design**: `pinchpy.synthesis.network_design.design_network(streams, delta_t_min)`
+- **Grid Plot**: `pinchpy.visualization.network_plot.plot_network(streams, network)`
+
+---
+
+## 12. Running the User Interface & CLI
+
+### Interactive Web Application (Streamlit)
+Launch the interactive web application to input streams, inspect composite curves, view HEN grid diagrams, evaluate economics, run retrofit diagnoses, and export reports:
+```bash
+pinchpy app
+# or: streamlit run src/pinchpy/ui/app.py
+```
+
+### Command-Line Interface (CLI)
+```bash
+# Calculate pinch points and minimum utility targets
+pinchpy analyze --benchmark kemp_2007_4stream --dtmin 10
+
+# Synthesize a heat exchanger network
+pinchpy design --benchmark kemp_2007_4stream --dtmin 10 -U 0.5
+
+# Generate downloadable audit report (HTML, Markdown, or JSON)
+pinchpy report --benchmark kemp_2007_4stream --dtmin 10 --out report.html
 ```
 
 ---
@@ -495,16 +545,36 @@ To print the Phase 5 area targets:
 python examples/phase5_area_target_example.py
 ```
 
+To launch the CLI (stream analysis, HEN design, report generation):
+
+```bash
+python run_cli.py --help
+python run_cli.py analyze --benchmark kemp_2007_4stream
+```
+
+To launch the interactive Streamlit UI:
+
+```bash
+python run_app.py
+```
+
+> **Note on merge provenance**: the Phases 9–12 branch (UI/CLI/economics/retrofit/reporting) had its own, separate re-implementation of Phases 7–8 (ML dataset/training/prediction). Nothing in the UI, CLI, economics, retrofit, or reporting code depends on that ML code, so during the merge it was superseded by the ML implementation documented in Sections 10–11 above (the one with the OOD guardrail and the HEN-synthesis surrogate), rather than kept as a second, parallel ML stack.
+
 ---
 
 ## 14. Project Phases
 
-- ✅ **Phase 1**: Process stream data model + validation
+- ✅ **Phase 1**: Process stream data model + physical validation
 - ✅ **Phase 2**: $\Delta T_{min}$ temperature shifting and interval formation
-- ✅ **Phase 3**: Heat cascade (Problem Table Algorithm), pinch-point identification & minimum utility targeting ($Q_{H,min}$, $Q_{C,min}$), composite-curve data generation
+- ✅ **Phase 3**: Heat cascade (Problem Table Algorithm), pinch-point identification & minimum utility targeting ($Q_{H,min}$, $Q_{C,min}$), composite-curve data generation; validated against published literature benchmarks (Kemp, Towler & Sinnott, Robin Smith, 4SP1)
 - ✅ **Phase 4**: Composite Curve / Grand Composite Curve plotting
 - ✅ **Phase 5**: Heat-exchanger duty/LMTD/area calculations wired into composite curves
-- ✅ **Phase 6**: Heat Exchanger Network (HEN) synthesis, grid diagrams, and Total Annual Cost (TAC) evaluation
+- ✅ **Phase 6**: Heat Exchanger Network (HEN) synthesis, grid diagrams, Total Annual Cost (TAC) evaluation, and pinch-rule validation (`validate_network_pinch_rules`)
 - ✅ **Phase 7**: Synthetic dataset generation from deterministic pinch & synthesis engines
 - ✅ **Phase 8**: Fast ANN surrogate modeling, baseline comparisons, OOD guardrails, and Phase 6 HEN synthesis surrogate
-- ⏳ **Phase 9**: Integration + UI/CLI
+- ✅ **Phase 9**: CLI and interactive Streamlit UI (`run_cli.py`, `run_app.py`)
+- ✅ **Phase 10**: Cost and CO2 analysis (Guthrie/Hall CAPEX, OPEX, payback, decarbonization)
+- ✅ **Phase 11**: Industrial retrofit analysis (cross-pinch detection, utility penalties, modification plans)
+- ✅ **Phase 12**: Downloadable engineering reports (HTML, Markdown, JSON)
+
+> **Integration status**: this phase list reflects what has been merged onto one branch, not what has been fully re-validated as a single integrated system. The full test suite needs to be run post-merge (see below) before treating this as a verified, working whole.

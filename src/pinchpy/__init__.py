@@ -29,7 +29,7 @@ from .utils.io import (
 )
 from .ml.dataset import generate_case, generate_dataset
 from .ml.train import train_ann, build_ann
-from .ml.predict import predict_targets, predict_case
+from .ml.predict import predict_targets
 from .ml.evaluate import evaluate_regression
 
 __version__ = "0.1.0"
@@ -77,7 +77,6 @@ __all__ = [
     "train_ann",
     "build_ann",
     "predict_targets",
-    "predict_case",
     "evaluate_regression",
     "__version__",
 ]

@@ -30,8 +30,9 @@ class ExchangerCostModel:
     Parameters
     ----------
     a : float
-        Base fixed cost per exchanger shell (USD). Default is 10,000 USD
-        (standard Hall et al., 1988 / Guthrie correlation baseline).
+        Base fixed cost per exchanger shell (USD). Default is 10,000 USD, an
+        illustrative placeholder (NOT a cited correlation); use
+        :class:`TurtonCostModel` or a cited (a, b, c) set for published work.
     b : float
         Area cost coefficient (USD/(m^2)^c). Default is 800.0 USD/m^(2*c).
     c : float
@@ -83,6 +84,53 @@ class ExchangerCostModel:
 
         base_cost = self.a + self.b * (area ** self.c)
         return float(base_cost * self.material_factor * self.pressure_factor * self.installation_factor)
+
+    def describe(self) -> str:
+        return f"Cost = ({self.a:g} + {self.b:g} * Area^{self.c:g}) * Fm * Fp * Fi"
+
+
+@dataclass
+class TurtonCostModel(ExchangerCostModel):
+    """Turton et al. floating-head shell-and-tube bare-module cost, CEPCI-escalated.
+
+    log10(Cp0) = K1 + K2*log10(A) + K3*log10(A)^2
+    C_BM = Cp0 * (B1 + B2 * Fm * Fp) * CEPCI_target / CEPCI_base
+
+    Constants come from :data:`pinchpy.economics.presets.TURTON_FLOATING_HEAD`, whose
+    ``status`` entries flag which values still need confirming against the book.
+    The correlation is only validated for 10-1000 m^2; outside that range it is
+    extrapolated (see ``extrapolated`` in :meth:`exchanger_cost_checked`).
+    """
+
+    k1: float = 4.8306
+    k2: float = -0.8509
+    k3: float = 0.3187
+    b1: float = 1.63
+    b2: float = 1.66
+    cepci_base: float = 397.0
+    cepci_target: float = 800.0
+    area_min: float = 10.0
+    area_max: float = 1000.0
+
+    def exchanger_cost(self, area: float) -> float:
+        if area < 0:
+            raise ValueError(f"Exchanger area cannot be negative, got {area} m^2.")
+        if area == 0.0:
+            return 0.0
+        la = math.log10(area)
+        cp0 = 10.0 ** (self.k1 + self.k2 * la + self.k3 * la * la)
+        fbm = self.b1 + self.b2 * self.material_factor * self.pressure_factor
+        return float(cp0 * fbm * (self.cepci_target / self.cepci_base) * self.installation_factor)
+
+    def exchanger_cost_checked(self, area: float) -> tuple[float, bool]:
+        """Return (cost, extrapolated) where extrapolated flags use outside 10-1000 m^2."""
+        return self.exchanger_cost(area), not (self.area_min <= area <= self.area_max)
+
+    def describe(self) -> str:
+        return (
+            f"Turton floating-head: log10(Cp0)={self.k1:g}{self.k2:+g}*log10(A){self.k3:+g}*log10(A)^2; "
+            f"C_BM=Cp0*({self.b1:g}+{self.b2:g}*Fm*Fp)*{self.cepci_target:g}/{self.cepci_base:g}"
+        )
 
 
 @dataclass
@@ -341,7 +389,7 @@ def cost_analysis(
                 roi = ((annual_savings - acc) / total_capex_reported) * 100.0
 
     assumptions = {
-        "cost_correlation": f"Cost = ({c_model.a:g} + {c_model.b:g} * Area^{c_model.c:g}) * Fm * Fp * Fi",
+        "cost_correlation": c_model.describe(),
         "material_factor_Fm": c_model.material_factor,
         "pressure_factor_Fp": c_model.pressure_factor,
         "installation_factor_Fi": c_model.installation_factor,

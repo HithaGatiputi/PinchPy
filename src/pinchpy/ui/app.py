@@ -22,7 +22,11 @@ from pinchpy.synthesis.network_design import design_network
 from pinchpy.synthesis.network_evaluation import validate_network_pinch_rules
 from pinchpy.visualization.composite_curve import plot_composite_curves
 from pinchpy.visualization.network_plot import plot_network
-from pinchpy.economics.cost import ExchangerCostModel, UtilityCostModel, cost_analysis
+from pinchpy.economics.cost import ExchangerCostModel, TurtonCostModel, UtilityCostModel, cost_analysis
+from pinchpy.economics.presets import (
+    REGION_PRESETS, U_VALUES, U_SOURCE, U_STATUS, CEPCI, CEPCI_STATUS,
+    TURTON_FLOATING_HEAD, COOLING_WATER_SOURCE, COOLING_WATER_STATUS, region_utility_costs,
+)
 from pinchpy.economics.emissions import EmissionsModel, emissions_analysis, FUEL_EMISSION_FACTORS
 from pinchpy.retrofit.diagnosis import diagnose_network
 from pinchpy.retrofit.recommendations import plan_retrofit
@@ -107,16 +111,46 @@ def run_app():
     st.sidebar.markdown("---")
     st.sidebar.subheader("📐 Process Parameters")
     delta_t_min = st.sidebar.slider("Minimum Approach Temp (ΔTmin, °C)", min_value=1.0, max_value=40.0, value=10.0, step=0.5)
-    overall_u = st.sidebar.number_input("Overall Heat Transfer Coeff U (kW/m²·°C)", min_value=0.01, max_value=5.0, value=0.5, step=0.05)
+    u_choice = st.sidebar.selectbox(
+        "Fluid pair (sets U)",
+        ["custom"] + list(U_VALUES.keys()),
+        index=2,
+        format_func=lambda k: "Custom value" if k == "custom" else f"{U_VALUES[k].label} ({U_VALUES[k].low}-{U_VALUES[k].high})",
+        help=U_SOURCE,
+    )
+    u_default = 0.5 if u_choice == "custom" else float(U_VALUES[u_choice].mid)
+    overall_u = st.sidebar.number_input(
+        "Overall Heat Transfer Coeff U (kW/m²·°C)", min_value=0.01, max_value=5.0,
+        value=u_default, step=0.05, key=f"u_{u_choice}",
+    )
 
     with st.sidebar.expander("💰 Economic Settings"):
-        st.caption("Capital cost correlation: a + b * Area^c")
-        cost_a = st.number_input("Base Cost 'a' ($)", value=10000.0, step=1000.0)
-        cost_b = st.number_input("Area Coeff 'b' ($/m²^c)", value=800.0, step=100.0)
-        cost_c = st.number_input("Area Exponent 'c'", value=0.8, step=0.05)
+        region = st.selectbox(
+            "Utility tariff region",
+            ["custom"] + list(REGION_PRESETS.keys()),
+            index=1,
+            format_func=lambda k: "Custom (manual entry)" if k == "custom" else REGION_PRESETS[k]["label"],
+        )
+        cost_model_choice = st.radio(
+            "Capital cost correlation",
+            ["Turton floating-head (cited)", "Simple a + b·A^c (manual)"],
+        )
+        if region == "custom":
+            reg = {"hot_utility_usd_per_kwh": 0.03, "cold_utility_usd_per_kwh": 0.005, "carbon_price_usd_per_t": 50.0, "provenance": {}}
+        else:
+            reg = region_utility_costs(region)
         mat_factor = st.selectbox("Material Factor (Fm)", [1.0, 1.7, 2.2, 3.0], format_func=lambda f: f"Fm = {f} ({'Carbon Steel' if f==1.0 else 'SS304' if f==1.7 else 'SS316' if f==2.2 else 'Titanium'})")
-        hu_cost = st.number_input("Hot Utility Cost ($/kWh)", value=0.03, step=0.005)
-        cu_cost = st.number_input("Cold Utility Cost ($/kWh)", value=0.005, step=0.001)
+        if cost_model_choice.startswith("Turton"):
+            cepci_year = st.selectbox("Cost year (CEPCI)", [2024, 2001], index=0)
+            cepci_t = CEPCI[cepci_year]
+            c_model = TurtonCostModel(material_factor=mat_factor, cepci_target=cepci_t)
+        else:
+            cost_a = st.number_input("Base Cost 'a' ($)", value=10000.0, step=1000.0)
+            cost_b = st.number_input("Area Coeff 'b' ($/m²^c)", value=800.0, step=100.0)
+            cost_c = st.number_input("Area Exponent 'c'", value=0.8, step=0.05)
+            c_model = ExchangerCostModel(a=cost_a, b=cost_b, c=cost_c, material_factor=mat_factor)
+        hu_cost = st.number_input("Hot Utility Cost ($/kWh)", value=float(round(reg["hot_utility_usd_per_kwh"], 5)), step=0.001, format="%.5f", key=f"hu_{region}")
+        cu_cost = st.number_input("Cold Utility Cost ($/kWh)", value=float(round(reg["cold_utility_usd_per_kwh"], 5)), step=0.0005, format="%.5f", key=f"cu_{region}")
         hours = st.number_input("Annual Operating Hours (h/yr)", value=8000.0, step=500.0)
         discount_rate = st.number_input("Annual Discount Rate", value=0.10, step=0.01)
         plant_life = st.number_input("Plant Lifetime (years)", value=10, step=1)
@@ -124,10 +158,9 @@ def run_app():
     with st.sidebar.expander("🌱 Decarbonization & Emissions"):
         fuel_choice = st.selectbox("Hot Utility Fuel", list(FUEL_EMISSION_FACTORS.keys()), index=0)
         boiler_eff = st.slider("Boiler/Heater Thermal Efficiency", min_value=0.5, max_value=1.0, value=0.85, step=0.05)
-        carbon_tax = st.number_input("Carbon Tax / Credit Price ($/t CO2)", value=50.0, step=10.0)
+        carbon_tax = st.number_input("Carbon Tax / Credit Price ($/t CO2)", value=float(reg["carbon_price_usd_per_t"]), step=10.0, key=f"ct_{region}")
 
     # Models
-    c_model = ExchangerCostModel(a=cost_a, b=cost_b, c=cost_c, material_factor=mat_factor)
     u_model = UtilityCostModel(
         hot_utility_unit_cost=hu_cost,
         cold_utility_unit_cost=cu_cost,
@@ -268,8 +301,30 @@ def run_app():
         em3.metric("Decarbonization Rate", f"{pct_red:.1f}%" if pct_red else "N/A")
         em4.metric("Carbon Tax Savings", f"${tax_sav:,.0f}/yr" if tax_sav else "N/A")
 
+        st.warning(
+            "Illustrative techno-economics from published reference values, **not plant-measured data**. "
+            "Items marked *unverified* below must be checked against their primary source before quoting."
+        )
+        if isinstance(c_model, TurtonCostModel):
+            ext = [u.name for u in network.exchangers if getattr(u, "area", None) and not (c_model.area_min <= u.area <= c_model.area_max)]
+            if ext:
+                st.info(f"Correlation extrapolated (outside 10-1000 m²) for: {', '.join(ext)}")
         with st.expander("📋 Review Modeling Assumptions"):
             st.json(cost_rep["assumptions"])
+            st.markdown("**Sources & verification status**")
+            prov = [
+                {"Item": "Exchanger cost", "Source": TURTON_FLOATING_HEAD["source"] if isinstance(c_model, TurtonCostModel) else "Manual a, b, c (user-supplied)",
+                 "Status": "; ".join(f"{k}: {v}" for k, v in TURTON_FLOATING_HEAD["status"].items()) if isinstance(c_model, TurtonCostModel) else "user-defined"},
+                {"Item": "Cost year index (CEPCI)", "Source": f"Chemical Engineering CEPCI, base {TURTON_FLOATING_HEAD['cepci_base']:g}", "Status": CEPCI_STATUS},
+                {"Item": "U value", "Source": U_SOURCE, "Status": U_STATUS},
+                {"Item": "Cold utility (cooling water)", "Source": COOLING_WATER_SOURCE, "Status": COOLING_WATER_STATUS},
+            ]
+            if region != "custom":
+                hp = reg["provenance"]["hot_utility"]
+                prov.append({"Item": "Hot utility (fuel / efficiency 0.85)", "Source": hp["source"], "Status": hp["status"]})
+            else:
+                prov.append({"Item": "Hot/cold utility", "Source": "Manual entry", "Status": "user-defined"})
+            st.dataframe(pd.DataFrame(prov), use_container_width=True, hide_index=True)
 
     # -------------------------------------------------------------------------
     # TAB 4: Retrofit Analysis

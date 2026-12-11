@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PinchPy — Thermal Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="orb" style="width:760px;height:620px;left:16%;top:-260px;background:rgba(255,125,80,.26)"></div>
+<div class="orb" style="width:700px;height:640px;left:-14%;top:55%;background:rgba(60,150,225,.26)"></div>
+<div class="orb" style="width:620px;height:520px;left:52%;top:58%;background:rgba(255,196,90,.30)"></div>
+<div class="orb" style="width:560px;height:520px;left:74%;top:-10%;background:rgba(150,140,235,.18)"></div>
+<svg id="pattern" class="pattern" aria-hidden="true" preserveAspectRatio="xMidYMid slice" viewBox="0 0 1600 1000"></svg>
+
+<div class="shell">
+  <div class="rail">
+    <div class="logo">PINCHPY</div>
+    <div class="therm" id="therm"><span class="pin" id="thermPin"></span></div>
+  </div>
+
+  <main>
+    <header>
+      <div>
+        <h1>Find the <em>pinch.</em> Save the heat.</h1>
+        <p class="sub" id="sub">Loading…</p>
+      </div>
+      <nav class="tabs" id="tabs">
+        <button class="on" data-tab="curves">Curves</button>
+        <button data-tab="network">Network</button>
+        <button data-tab="economics">Economics</button>
+        <button data-tab="retrofit">Retrofit</button>
+        <button data-tab="reports">Reports</button>
+      </nav>
+    </header>
+
+    <div class="kpi" id="kpi"></div>
+    <div id="error" class="error" hidden></div>
+
+    <section id="tab-curves" class="tab">
+      <div class="row">
+        <div class="card"><h3>Composite curves — where the heat can move</h3><svg id="curveSvg" viewBox="0 0 780 430"></svg></div>
+        <div class="card"><h3>Heat-exchanger grid — pinch-respecting design</h3><svg id="gridSvgSmall" viewBox="0 0 440 380"></svg></div>
+      </div>
+      <div class="strip" id="strip"></div>
+    </section>
+
+    <section id="tab-network" class="tab" hidden>
+      <div class="card"><h3>Heat-exchanger grid (temperature axis)</h3><svg id="gridSvg" viewBox="0 0 1000 520"></svg></div>
+      <div class="card"><h3>Equipment schedule</h3><div id="exTable"></div></div>
+    </section>
+
+    <section id="tab-economics" class="tab" hidden>
+      <div class="kpi" id="econKpi"></div>
+      <div class="note">Illustrative techno-economics from published reference values, <b>not plant-measured data</b>. Items marked <i>unverified</i> must be checked against their primary source before quoting.</div>
+      <div class="row2">
+        <div class="card"><h3>Payback sensitivity (years)</h3><p class="muted">Rows: utility price ×. Columns: CAPEX ×.</p><div id="sens"></div></div>
+        <div class="card"><h3>Sources &amp; verification status</h3><div id="prov"></div></div>
+      </div>
+    </section>
+
+    <section id="tab-retrofit" class="tab" hidden>
+      <div class="kpi" id="retroKpi"></div>
+      <div class="card"><h3>Diagnosis</h3><div id="retroList"></div></div>
+    </section>
+
+    <section id="tab-reports" class="tab" hidden>
+      <div class="card"><h3>Export</h3>
+        <p class="muted">Engineering report for the current inputs.</p>
+        <div class="btns">
+          <button class="btn" data-report="html">Report (HTML)</button>
+          <button class="btn" data-report="md">Audit (Markdown)</button>
+          <button class="btn" data-report="json">Data (JSON)</button>
+          <button class="btn" id="csvBtn">Streams (CSV)</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside>
+    <div class="label">CASE</div>
+    <label>Benchmark<select id="benchmark"></select></label>
+    <div id="citation" class="muted small"></div>
+    <label>ΔTmin <b id="dtVal">10 °C</b><input id="dtmin" type="range" min="2" max="40" step="0.5" value="10"></label>
+    <label>Fluid pair (sets U)<select id="fluid"></select></label>
+    <label>Tariff region<select id="region"></select></label>
+
+    <div class="label">STREAMS</div>
+    <div id="streams"></div>
+
+    <div class="card eco">
+      <h3>Economics · illustrative</h3>
+      <div class="big" id="payRange">–</div>
+      <div class="muted" id="payNote">payback range, 0.5×–2× price &amp; CAPEX</div>
+    </div>
+    <div class="note">Reference values from published sources, <b>not plant-measured data</b>. Unverified inputs are flagged in the Economics tab.</div>
+  </aside>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

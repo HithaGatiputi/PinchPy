@@ -262,3 +262,37 @@ def test_economic_and_environmental_analysis_kemp_benchmark():
     assert summary["co2_reduction_percentage"] > 70.0  # High heat recovery in Kemp 4-stream
     assert summary["annual_carbon_cost_savings_usd"] > 0
 
+
+
+# =============================================================================
+# Sourced presets / Turton correlation
+# =============================================================================
+
+def test_turton_cost_matches_hand_calculation():
+    import math
+    from pinchpy.economics.cost import TurtonCostModel
+
+    m = TurtonCostModel(cepci_target=397.0)  # no escalation
+    la = math.log10(100.0)
+    expected = 10 ** (4.8306 - 0.8509 * la + 0.3187 * la**2) * (1.63 + 1.66)
+    assert m.exchanger_cost(100.0) == pytest.approx(expected)
+
+
+def test_turton_escalation_and_extrapolation_flag():
+    from pinchpy.economics.cost import TurtonCostModel
+
+    m = TurtonCostModel(cepci_target=794.0)
+    assert m.exchanger_cost(50.0) == pytest.approx(2 * TurtonCostModel(cepci_target=397.0).exchanger_cost(50.0))
+    assert m.exchanger_cost_checked(5.0)[1] is True
+    assert m.exchanger_cost_checked(50.0)[1] is False
+
+
+def test_region_presets_positive_and_ordered():
+    from pinchpy.economics.presets import REGION_PRESETS, region_utility_costs
+
+    for r in REGION_PRESETS:
+        c = region_utility_costs(r)
+        assert c["hot_utility_usd_per_kwh"] > c["cold_utility_usd_per_kwh"] > 0
+        assert "status" in c["provenance"]["hot_utility"]
+    with pytest.raises(KeyError):
+        region_utility_costs("Mars")

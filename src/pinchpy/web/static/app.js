@@ -4,6 +4,12 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":
 const n0 = (x) => x == null ? "–" : Number(x).toLocaleString(undefined, {maximumFractionDigits: 0});
 const n1 = (x) => x == null ? "–" : Number(x).toLocaleString(undefined, {maximumFractionDigits: 1});
 const usd = (x) => x == null ? "–" : "$" + n0(x);
+const speedCompareText = (exactUs, annUs) => {
+  if (annUs < exactUs) {
+    return `On this query the AI answered ${(exactUs / Math.max(annUs, 1e-6)).toFixed(1)}x faster than running the full calculation.`;
+  }
+  return `On this query the AI actually took ${(annUs / Math.max(exactUs, 1e-6)).toFixed(1)}x longer than running the full calculation directly — for small problems like this one, the exact calculation is cheap enough that the AI's overhead outweighs any speed benefit.`;
+};
 const HOT = "#ef5a24", COLD = "#1b8fd6", GOLD = "#d98a0b", INK = "#1d1b17";
 
 let OPTS = null, DATA = null, timer = null, seq = 0;
@@ -304,7 +310,7 @@ function renderSurrogate(j) {
       ? `<span class="chip bad">Unfamiliar input &rarr; used the exact engine instead</span>`
       : `<span class="chip ok">Familiar input &rarr; trusted the AI's own answer</span>`;
     const reason = p.is_ood && p.fallback_reason ? `<p class="small muted">Why: ${esc(p.fallback_reason)}</p>` : "";
-    const speedup = (!p.is_ood && p.exact.latency_us > 0) ? `<p class="small muted">On this query the AI answered ${(p.exact.latency_us / Math.max(p.ann.latency_us, 1e-6)).toFixed(1)}x faster than running the full calculation.</p>` : "";
+    const speedup = (!p.is_ood && p.exact.latency_us > 0) ? `<p class="small muted">${speedCompareText(p.exact.latency_us, p.ann.latency_us)}</p>` : "";
     $("annPinch").innerHTML = `<p>${badge}</p>${reason}
       <table><tr><th>Method</th><th>Hot utility (kW)</th><th>Cold utility (kW)</th><th>Time taken (µs)</th></tr>
       <tr><td>AI prediction</td><td>${n1(p.ann.hot_utility)}</td><td>${n1(p.ann.cold_utility)}</td><td>${n1(p.ann.latency_us)}</td></tr>

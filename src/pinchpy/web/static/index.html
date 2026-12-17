@@ -33,6 +33,7 @@
         <button data-tab="economics">Economics</button>
         <button data-tab="retrofit">Retrofit</button>
         <button data-tab="reports">Reports</button>
+        <button data-tab="surrogate">Surrogate</button>
       </nav>
     </header>
 
@@ -76,6 +77,20 @@
           <button class="btn" id="csvBtn">Streams (CSV)</button>
         </div>
       </div>
+    </section>
+
+    <section id="tab-surrogate" class="tab" hidden>
+      <div class="note">A trained neural-network surrogate predicts pinch/HEN targets in microseconds instead of running the exact engine. It is never trusted blindly: an <b>out-of-distribution (OOD) guardrail</b> checks every input first and automatically falls back to the exact engine whenever the input looks nothing like its training data.</div>
+      <div class="row">
+        <div class="card">
+          <h3>Test the OOD guardrail</h3>
+          <p class="muted">Independent of the sidebar ΔTmin — push this outside the surrogate's training envelope and watch it fall back automatically.</p>
+          <label>Surrogate query ΔTmin <b id="annDtVal">10 °C</b><input id="annDtmin" type="range" min="1" max="150" step="0.5" value="10"></label>
+          <div id="annEnvelope" class="muted small"></div>
+        </div>
+        <div class="card"><h3>Pinch surrogate vs. exact</h3><div id="annPinch"></div></div>
+      </div>
+      <div class="card" style="margin-top:16px"><h3>HEN network surrogate</h3><div id="annHen"></div></div>
     </section>
   </main>
 

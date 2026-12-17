@@ -53,6 +53,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length) or b"{}")
             if path == "/api/analyze":
                 return self._json(200, api.analyze(payload))
+            if path == "/api/surrogate":
+                return self._json(200, api.surrogate(payload))
             if path == "/api/report":
                 body, mime, name = api.report(payload, payload.get("format", "html"))
                 return self._send(200, body.encode(), mime,

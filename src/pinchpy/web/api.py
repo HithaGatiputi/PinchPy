@@ -217,3 +217,122 @@ def report(payload: Dict[str, Any], fmt: str) -> tuple[str, str, str]:
     if fmt == "json":
         return export_report_json(full), "application/json", "pinchpy_report.json"
     raise ValueError(f"Unknown report format {fmt!r}")
+
+
+# ---------------------------------------------------------------------------
+# ANN surrogate + OOD guardrail (Phases 7-8), surfaced for the web front end.
+# Loaded once and cached at module scope; if no trained models are present
+# (models/ not generated yet), surrogate() reports that cleanly instead of
+# raising, so the rest of the UI keeps working.
+# ---------------------------------------------------------------------------
+_ANN_CACHE: Dict[str, Any] = {}
+
+
+def _load_ann_once() -> Dict[str, Any]:
+    if _ANN_CACHE:
+        return _ANN_CACHE
+    from pathlib import Path
+    import pickle
+
+    from ..ml.guardrail import OODGuardrail
+    from ..ml.train import load_artifacts
+
+    cache: Dict[str, Any] = {
+        "pinch_model": None, "pinch_guardrail": None, "pinch_error": None,
+        "hen_model": None, "hen_guardrail": None, "hen_error": None,
+    }
+    try:
+        cache["pinch_model"], cache["pinch_guardrail"], _ = load_artifacts("models")
+    except Exception as err:
+        cache["pinch_error"] = f"{type(err).__name__}: {err}"
+    try:
+        with open(Path("models") / "hen_ann_model.pkl", "rb") as f:
+            cache["hen_model"] = pickle.load(f)
+        guardrail_path = Path("models") / "hen_ood_guardrail.pkl"
+        if guardrail_path.exists():
+            cache["hen_guardrail"] = OODGuardrail.load(guardrail_path)
+    except Exception as err:
+        cache["hen_error"] = f"{type(err).__name__}: {err}"
+    _ANN_CACHE.update(cache)
+    return _ANN_CACHE
+
+
+def surrogate(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Compare the ANN surrogate (with OOD guardrail) against the exact engine.
+
+    ``payload`` takes the same stream/benchmark keys as ``analyze``, plus an
+    optional ``ann_delta_t_min`` used only for this surrogate query -- letting
+    the front end probe the guardrail (e.g. an extreme ΔTmin) without
+    disturbing the main analysis shown in the other tabs.
+    """
+    import time
+
+    from ..ml.predict import predict_hen_network_targets, predict_network_targets
+
+    streams = _build_streams(payload)
+    dtmin = float(payload.get("delta_t_min", 10.0))
+    ann_dtmin = float(payload.get("ann_delta_t_min", dtmin))
+    u = float(payload.get("u", 0.625))
+
+    cache = _load_ann_once()
+    result: Dict[str, Any] = {"ann_delta_t_min": ann_dtmin, "u": u}
+
+    if cache["pinch_guardrail"] is not None:
+        result["pinch_envelope"] = {
+            "dtmin": list(cache["pinch_guardrail"].dtmin_range),
+            "u": list(cache["pinch_guardrail"].u_range),
+        }
+
+    if cache["pinch_error"]:
+        result["pinch"] = {"error": cache["pinch_error"]}
+    else:
+        t0 = time.perf_counter()
+        pinch_res = predict_network_targets(
+            streams, delta_t_min=ann_dtmin, overall_heat_transfer_coefficient=u,
+            model=cache["pinch_model"], guardrail=cache["pinch_guardrail"], auto_fallback=True,
+        )
+        pinch_latency_us = (time.perf_counter() - t0) * 1e6
+
+        t0 = time.perf_counter()
+        exact = utility_targets(streams, ann_dtmin)
+        exact_latency_us = (time.perf_counter() - t0) * 1e6
+
+        result["pinch"] = {
+            "source": pinch_res["source"],
+            "is_ood": pinch_res["is_ood"],
+            "fallback_reason": pinch_res["fallback_reason"],
+            "ann": {
+                "hot_utility": pinch_res["minimum_hot_utility"],
+                "cold_utility": pinch_res["minimum_cold_utility"],
+                "area": pinch_res["total_area"],
+                "latency_us": pinch_latency_us,
+            },
+            "exact": {
+                "hot_utility": exact["minimum_hot_utility"],
+                "cold_utility": exact["minimum_cold_utility"],
+                "latency_us": exact_latency_us,
+            },
+        }
+
+    if cache["hen_error"]:
+        result["hen"] = {"error": cache["hen_error"]}
+    else:
+        t0 = time.perf_counter()
+        hen_res = predict_hen_network_targets(
+            streams, delta_t_min=ann_dtmin, overall_heat_transfer_coefficient=u,
+            model=cache["hen_model"], guardrail=cache["hen_guardrail"], auto_fallback=True,
+        )
+        hen_latency_us = (time.perf_counter() - t0) * 1e6
+        result["hen"] = {
+            "source": hen_res["source"],
+            "is_ood": hen_res["is_ood"],
+            "fallback_reason": hen_res["fallback_reason"],
+            "ann": {
+                "exchanger_count": hen_res["exchanger_count"],
+                "total_area": hen_res["total_area"],
+                "tac": hen_res["tac"],
+                "latency_us": hen_latency_us,
+            },
+        }
+
+    return _plain(result)

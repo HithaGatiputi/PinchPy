@@ -7,7 +7,7 @@ const usd = (x) => x == null ? "–" : "$" + n0(x);
 const HOT = "#ef5a24", COLD = "#1b8fd6", GOLD = "#d98a0b", INK = "#1d1b17";
 
 let OPTS = null, DATA = null, timer = null, seq = 0;
-const state = {benchmark: "kemp_2007_4stream", delta_t_min: 10, u: null, fluid: "light_organic_water", region: "US", streams: null};
+const state = {benchmark: "kemp_2007_4stream", delta_t_min: 10, u: null, fluid: "light_organic_water", region: "US", streams: null, ann_delta_t_min: 10};
 
 // ---------- decorative white line pattern (same as the design mockup) ----------
 function buildPattern() {
@@ -45,7 +45,7 @@ function payload() {
   if (state.streams) b.streams = state.streams; else b.benchmark = state.benchmark;
   return b;
 }
-function schedule() { clearTimeout(timer); timer = setTimeout(run, 180); }
+function schedule() { clearTimeout(timer); timer = setTimeout(() => { run(); runSurrogate(); }, 180); }
 async function run() {
   const mine = ++seq;
   try {
@@ -56,6 +56,19 @@ async function run() {
     $("error").hidden = true; DATA = j; render(j);
   } catch (e) {
     $("error").hidden = false; $("error").textContent = "Analysis failed: " + e.message;
+  }
+}
+
+let annSeq = 0;
+async function runSurrogate() {
+  const mine = ++annSeq;
+  try {
+    const r = await post("/api/surrogate", {...payload(), ann_delta_t_min: state.ann_delta_t_min});
+    const j = await r.json();
+    if (mine !== annSeq) return;
+    renderSurrogate(j);
+  } catch (e) {
+    $("annPinch").innerHTML = `<p class="muted">Surrogate request failed: ${esc(e.message)}</p>`;
   }
 }
 
@@ -74,6 +87,7 @@ async function init() {
   showCitation();
   $("benchmark").onchange = (e) => { state.benchmark = e.target.value; state.streams = null; showCitation(); schedule(); };
   $("dtmin").oninput = (e) => { state.delta_t_min = +e.target.value; $("dtVal").textContent = `${e.target.value} °C`; schedule(); };
+  $("annDtmin").oninput = (e) => { state.ann_delta_t_min = +e.target.value; $("annDtVal").textContent = `${e.target.value} °C`; runSurrogate(); };
   $("fluid").onchange = (e) => { state.fluid = e.target.value; state.u = OPTS.u_values.find((u) => u.key === e.target.value).mid; schedule(); };
   $("region").onchange = (e) => { state.region = e.target.value; schedule(); };
   $("tabs").onclick = (e) => {
@@ -84,6 +98,7 @@ async function init() {
   document.querySelectorAll("[data-report]").forEach((b) => b.onclick = () => download(b.dataset.report));
   $("csvBtn").onclick = downloadCsv;
   run();
+  runSurrogate();
 }
 function showCitation() {
   $("citation").textContent = OPTS.benchmarks.find((b) => b.key === state.benchmark)?.citation || "";
@@ -234,6 +249,43 @@ function renderRetrofit(d) {
   $("retroList").innerHTML = r.is_pinch_compliant ? `<div class="item">Current network is already pinch-compliant. No cross-pinch heat or misplaced utilities detected.</div>` :
     r.violations.map((v) => `<div class="item"><span class="chip bad">${esc(v.type)}</span> <b>${esc(v.unit)}</b> — ${esc(v.text)}</div>`).join("") +
     r.modifications.map((m) => `<div class="item"><span class="chip warn">${esc(m.action)}</span> <b>${esc(m.unit)}</b> — ${esc(m.text)} <span class="muted">(${usd(m.cost)})</span></div>`).join("");
+}
+
+function renderSurrogate(j) {
+  if (j.pinch_envelope) {
+    const e = j.pinch_envelope;
+    $("annEnvelope").textContent = `Guardrail's fitted training envelope: ΔTmin [${n1(e.dtmin[0])}, ${n1(e.dtmin[1])}] °C, U [${e.u[0].toFixed(3)}, ${e.u[1].toFixed(3)}] kW/(m²·K). This also depends on the sidebar's U value.`;
+  }
+
+  const p = j.pinch;
+  if (!p || p.error) {
+    $("annPinch").innerHTML = `<p class="muted">Pinch surrogate unavailable${p && p.error ? ": " + esc(p.error) : ""}.</p>`;
+  } else {
+    const badge = p.is_ood
+      ? `<span class="chip bad">OOD — fell back to exact engine</span>`
+      : `<span class="chip ok">in-distribution — surrogate used</span>`;
+    const reason = p.is_ood && p.fallback_reason ? `<p class="small muted">${esc(p.fallback_reason)}</p>` : "";
+    const speedup = (!p.is_ood && p.exact.latency_us > 0) ? `<p class="small muted">Surrogate ran ${(p.exact.latency_us / Math.max(p.ann.latency_us, 1e-6)).toFixed(1)}x faster than the exact engine on this query.</p>` : "";
+    $("annPinch").innerHTML = `<p>${badge}</p>${reason}
+      <table><tr><th>Path</th><th>Hot utility (kW)</th><th>Cold utility (kW)</th><th>Latency (µs)</th></tr>
+      <tr><td>ANN surrogate</td><td>${n1(p.ann.hot_utility)}</td><td>${n1(p.ann.cold_utility)}</td><td>${n1(p.ann.latency_us)}</td></tr>
+      <tr><td>Exact engine</td><td>${n1(p.exact.hot_utility)}</td><td>${n1(p.exact.cold_utility)}</td><td>${n1(p.exact.latency_us)}</td></tr></table>${speedup}`;
+  }
+
+  const h = j.hen;
+  if (!h || h.error) {
+    $("annHen").innerHTML = `<p class="muted">HEN surrogate unavailable${h && h.error ? ": " + esc(h.error) : ""}.</p>`;
+  } else {
+    const badge = h.is_ood
+      ? `<span class="chip bad">OOD — fell back to design_network + network_tac</span>`
+      : `<span class="chip ok">in-distribution — surrogate used</span>`;
+    const reason = h.is_ood && h.fallback_reason ? `<p class="small muted">${esc(h.fallback_reason)}</p>` : "";
+    const kpis = kpi("", "Predicted exchanger count", n1(h.ann.exchanger_count)) +
+      kpi("", "Predicted total area", n1(h.ann.total_area) + " m²") +
+      kpi("gold", "Predicted TAC", usd(h.ann.tac) + "/yr") +
+      kpi("", "Latency", n1(h.ann.latency_us) + " µs");
+    $("annHen").innerHTML = `<p>${badge}</p>${reason}<div class="kpi">${kpis}</div>`;
+  }
 }
 
 function renderTable(d) {

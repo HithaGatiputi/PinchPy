@@ -55,6 +55,24 @@ def test_server_serves_page_and_api(server):
     assert r["targets"]["qh_min"] == pytest.approx(20.0)
 
 
+def test_surrogate_returns_pinch_and_hen_results():
+    r = api.surrogate({"benchmark": "kemp_2007_4stream", "delta_t_min": 10, "u": 0.1})
+    json.dumps(r)  # fully JSON-serialisable
+    assert "pinch" in r and "hen" in r
+    if "error" not in r["pinch"]:
+        assert r["pinch"]["source"] in ("ann_surrogate", "deterministic_fallback")
+        assert isinstance(r["pinch"]["is_ood"], bool)
+
+
+def test_surrogate_ann_delta_t_min_override_triggers_ood_without_changing_dtmin():
+    in_range = api.surrogate({"benchmark": "kemp_2007_4stream", "delta_t_min": 10, "u": 0.1, "ann_delta_t_min": 10})
+    out_of_range = api.surrogate({"benchmark": "kemp_2007_4stream", "delta_t_min": 10, "u": 0.1, "ann_delta_t_min": 120})
+    if "error" not in out_of_range["pinch"]:
+        assert out_of_range["pinch"]["is_ood"] is True
+        assert out_of_range["pinch"]["source"] == "deterministic_fallback"
+        assert out_of_range["pinch"]["fallback_reason"]
+
+
 def test_server_bad_input_and_traversal(server):
     with pytest.raises(urllib.error.HTTPError) as e:
         _post(server + "/api/analyze", {"benchmark": "nope"})

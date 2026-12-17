@@ -20,6 +20,9 @@ h1 em{font-style:italic;color:var(--ember)}
 .tabs{display:flex;gap:6px;background:var(--panel);padding:5px;border-radius:14px;border:1px solid var(--line);backdrop-filter:blur(6px)}
 .tabs button{all:unset;cursor:pointer;padding:8px 14px;border-radius:9px;color:var(--mut);font-weight:500}
 .tabs button.on{background:linear-gradient(135deg,var(--ember),var(--gold));color:#fff;font-weight:600}
+.scenario{display:flex;gap:10px}
+.scenario button{all:unset;cursor:pointer;flex:1;text-align:center;padding:12px 16px;border-radius:14px;border:1px solid var(--line);background:var(--panel);color:var(--mut);font-weight:600;backdrop-filter:blur(6px)}
+.scenario button.on{background:linear-gradient(135deg,var(--deep),var(--ice));color:#fff;border-color:transparent}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:20px;position:relative;backdrop-filter:blur(7px) saturate(1.5);box-shadow:0 1px 0 rgba(255,255,255,.9) inset,0 12px 40px rgba(70,60,120,.14);min-width:0}
 .card h3{font:600 11px "JetBrains Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--mut);margin-bottom:12px}
 .row{display:grid;grid-template-columns:1.55fr 1fr;gap:20px}
@@ -49,6 +52,8 @@ input[type=range]{accent-color:var(--ember)}
 .eco .big{font:700 34px Fraunces,Georgia,serif;color:var(--gold)}
 .muted{color:var(--mut)}.small{font-size:12px;line-height:1.4}
 .note{border:1px dashed var(--gold);color:#9a6a0b;border-radius:12px;padding:10px 12px;font-size:12px;line-height:1.45;background:rgba(217,138,11,.08)}
+.explain{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 18px;backdrop-filter:blur(6px);font-size:13px;line-height:1.55;color:var(--txt)}
+.explain b{color:var(--deep)}
 .error{border:1px solid #d33;background:rgba(220,50,50,.1);color:#a11;border-radius:12px;padding:10px 14px}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th{font:600 10px "JetBrains Mono",monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--mut);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}

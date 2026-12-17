@@ -54,15 +54,26 @@
     </section>
 
     <section id="tab-economics" class="tab" hidden>
+      <div class="explain">
+        <p><b>What this tab answers:</b> is it worth actually building this heat-recovery design? <b>CAPEX</b> is the one-time cost to build the exchangers; <b>OPEX</b> is what it costs each year to run the remaining heaters/coolers; <b>payback period</b> is how many years of savings it takes to earn back the CAPEX. Shorter payback = better investment case.</p>
+      </div>
       <div class="kpi" id="econKpi"></div>
       <div class="note">Illustrative techno-economics from published reference values, <b>not plant-measured data</b>. Items marked <i>unverified</i> must be checked against their primary source before quoting.</div>
       <div class="row2">
-        <div class="card"><h3>Payback sensitivity (years)</h3><p class="muted">Rows: utility price ×. Columns: CAPEX ×.</p><div id="sens"></div></div>
-        <div class="card"><h3>Sources &amp; verification status</h3><div id="prov"></div></div>
+        <div class="card"><h3>Payback sensitivity (years)</h3><p class="muted">"What if we got the price estimates wrong?" Each cell is the payback period if utility prices (rows) and construction cost (columns) both turn out to be 0.5x-2x what we assumed. A narrow, low range means the investment case is robust even if the estimates are off.</p><div id="sens"></div></div>
+        <div class="card"><h3>Sources &amp; verification status</h3><p class="muted small">Where each number in this tab's cost estimate came from, and how confident we are in it. <span class="chip ok">verified</span> = confirmed against the primary source. <span class="chip warn">secondary</span> = from a reference that cites the primary source. <span class="chip bad">unverified</span> = recalled/approximate, check before quoting.</p><div id="prov"></div></div>
       </div>
     </section>
 
     <section id="tab-retrofit" class="tab" hidden>
+      <div class="explain">
+        <p><b>What this tab answers:</b> was this network actually designed using pinch principles, or does it make the classic mistake of moving heat across the pinch (the plant's tightest bottleneck) — which always wastes utility that correct placement would have avoided? Switch between the two cases below to see the difference a pinch-aware design makes.</p>
+      </div>
+      <div class="scenario" id="scenario">
+        <button class="on" data-scenario="optimal">Case A &middot; Pinch-designed network</button>
+        <button data-scenario="legacy">Case B &middot; Naively-matched network</button>
+      </div>
+      <div class="note" id="scenarioNote"></div>
       <div class="kpi" id="retroKpi"></div>
       <div class="card"><h3>Diagnosis</h3><div id="retroList"></div></div>
     </section>
@@ -80,7 +91,9 @@
     </section>
 
     <section id="tab-surrogate" class="tab" hidden>
-      <div class="note">A trained neural-network surrogate predicts pinch/HEN targets in microseconds instead of running the exact engine. It is never trusted blindly: an <b>out-of-distribution (OOD) guardrail</b> checks every input first and automatically falls back to the exact engine whenever the input looks nothing like its training data.</div>
+      <div class="explain">
+        <p><b>What this tab answers:</b> can a trained neural network predict the same answers as the exact engine (the calculations in the other tabs) almost instantly, and can it be trusted to know when <i>not</i> to guess? A trained AI model ("surrogate") predicts pinch/network targets in microseconds instead of running the full calculation. Because AI models can extrapolate unpredictably on data unlike what they were trained on, an <b>out-of-distribution (OOD) guardrail</b> checks every input first: if it looks unfamiliar, or if the AI's own answer breaks a law of physics, the guardrail throws it out and silently reruns the exact engine instead — so a wrong guess is never shown as if it were trustworthy.</p>
+      </div>
       <div class="row">
         <div class="card">
           <h3>Test the OOD guardrail</h3>
@@ -88,9 +101,9 @@
           <label>Surrogate query ΔTmin <b id="annDtVal">10 °C</b><input id="annDtmin" type="range" min="1" max="150" step="0.5" value="10"></label>
           <div id="annEnvelope" class="muted small"></div>
         </div>
-        <div class="card"><h3>Pinch surrogate vs. exact</h3><div id="annPinch"></div></div>
+        <div class="card"><h3>Pinch surrogate vs. exact</h3><p class="muted small">Predicts the same minimum hot/cold utility shown in the Curves tab, directly from the stream data, without running the cascade calculation.</p><div id="annPinch"></div></div>
       </div>
-      <div class="card" style="margin-top:16px"><h3>HEN network surrogate</h3><div id="annHen"></div></div>
+      <div class="card" style="margin-top:16px"><h3>HEN network surrogate</h3><p class="muted small">Predicts the same exchanger count, area and cost shown in the Network/Economics tabs, without actually synthesizing a network.</p><div id="annHen"></div></div>
     </section>
   </main>
 

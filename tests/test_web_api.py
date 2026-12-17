@@ -21,6 +21,22 @@ def test_analyze_kemp_matches_literature():
     assert any("unverified" in p["status"] for p in r["provenance"])
 
 
+def test_analyze_legacy_scenario_is_not_pinch_compliant():
+    # design_network (the 'optimal' scenario) is pinch-compliant by
+    # construction and can never need a retrofit; 'legacy' exists so the
+    # Retrofit tab has a genuinely non-compliant network to diagnose.
+    optimal = api.analyze({"benchmark": "kemp_2007_4stream", "delta_t_min": 10, "u": 0.625, "scenario": "optimal"})
+    legacy = api.analyze({"benchmark": "kemp_2007_4stream", "delta_t_min": 10, "u": 0.625, "scenario": "legacy"})
+    assert optimal["scenario"] == "optimal"
+    assert optimal["retrofit"]["is_pinch_compliant"] is True
+    assert legacy["scenario"] == "legacy"
+    assert legacy["retrofit"]["is_pinch_compliant"] is False
+    assert len(legacy["retrofit"]["violations"]) > 0
+    # the naive network should cost strictly more utility than the optimal one
+    assert legacy["economics"]["annual_operating_cost_usd_per_yr"] > optimal["economics"]["annual_operating_cost_usd_per_yr"]
+    json.dumps(legacy)
+
+
 def test_analyze_rejects_unknown_benchmark():
     with pytest.raises(ValueError):
         api.analyze({"benchmark": "nope"})

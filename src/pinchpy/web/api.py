@@ -22,8 +22,25 @@ from ..economics.presets import (
 from ..models.stream import Stream
 from ..reporting.report import export_report_html, export_report_json, export_report_markdown, generate_report
 from ..retrofit.diagnosis import diagnose_network
+from ..retrofit.legacy import build_naive_network
 from ..retrofit.recommendations import plan_retrofit
 from ..synthesis.network_design import design_network
+
+
+def _build_network(streams, dtmin, u, scenario: str):
+    """Build the network for the requested scenario.
+
+    'optimal' (default) is the Phase 6 pinch-designed network, compliant by
+    construction, so it never needs a retrofit. 'legacy' is a deliberately
+    pinch-naive network (streams matched in input order, no pinch awareness)
+    standing in for "the plant as it already exists" -- this is what the
+    Retrofit tab actually has something to diagnose and fix against.
+    """
+    if scenario == "legacy":
+        return build_naive_network(streams, dtmin, overall_heat_transfer_coefficient=u)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return design_network(streams, dtmin, overall_heat_transfer_coefficient=u)
 
 
 def _plain(obj: Any) -> Any:
@@ -82,7 +99,12 @@ def _models(payload: Dict[str, Any]):
         c_model = TurtonCostModel(material_factor=fm,
                                   cepci_target=CEPCI[int(payload.get("cepci_year", 2024))])
     else:
-        c_model = ExchangerCostModel(material_factor=fm)
+        c_model = ExchangerCostModel(
+            a=float(payload.get("cost_a", 10000.0)),
+            b=float(payload.get("cost_b", 800.0)),
+            c=float(payload.get("cost_c", 0.8)),
+            material_factor=fm,
+        )
     u_model = UtilityCostModel(
         hot_utility_unit_cost=float(payload.get("hot_cost", reg["hot_utility_usd_per_kwh"])),
         cold_utility_unit_cost=float(payload.get("cold_cost", reg["cold_utility_usd_per_kwh"])),
@@ -121,13 +143,12 @@ def analyze(payload: Dict[str, Any]) -> Dict[str, Any]:
     streams = _build_streams(payload)
     dtmin = float(payload.get("delta_t_min", 10.0))
     u = float(payload.get("u", 0.625))
+    scenario = payload.get("scenario", "optimal")
     region, reg, c_model, u_model, e_model = _models(payload)
 
     targets = utility_targets(streams, dtmin)
     curves = composite_curve_plot_data(streams, dtmin)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        network = design_network(streams, dtmin, overall_heat_transfer_coefficient=u)
+    network = _build_network(streams, dtmin, u, scenario)
     cost = cost_analysis(network=network, streams=streams, exchanger_cost_model=c_model, utility_cost_model=u_model)
     emis = emissions_analysis(network=network, streams=streams, emissions_model=e_model)
     diag = diagnose_network(network, streams, dtmin, overall_heat_transfer_coefficient=u)
@@ -143,7 +164,8 @@ def analyze(payload: Dict[str, Any]) -> Dict[str, Any]:
             cmod = (TurtonCostModel(material_factor=c_model.material_factor, cepci_target=c_model.cepci_target,
                                     installation_factor=cm)
                     if isinstance(c_model, TurtonCostModel)
-                    else ExchangerCostModel(material_factor=c_model.material_factor, installation_factor=cm))
+                    else ExchangerCostModel(a=c_model.a, b=c_model.b, c=c_model.c,
+                                            material_factor=c_model.material_factor, installation_factor=cm))
             umod = UtilityCostModel(
                 hot_utility_unit_cost=u_model.hot_utility_unit_cost * um,
                 cold_utility_unit_cost=u_model.cold_utility_unit_cost * um,
@@ -160,6 +182,7 @@ def analyze(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     result = {
         "streams": [_stream_dict(s) for s in streams],
+        "scenario": scenario,
         "delta_t_min": dtmin, "u": u,
         "targets": {
             "qh_min": targets["minimum_hot_utility"], "qc_min": targets["minimum_cold_utility"],
@@ -203,10 +226,9 @@ def report(payload: Dict[str, Any], fmt: str) -> tuple[str, str, str]:
     streams = _build_streams(payload)
     dtmin = float(payload.get("delta_t_min", 10.0))
     u = float(payload.get("u", 0.625))
+    scenario = payload.get("scenario", "optimal")
     _, _, c_model, u_model, e_model = _models(payload)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        network = design_network(streams, dtmin, overall_heat_transfer_coefficient=u)
+    network = _build_network(streams, dtmin, u, scenario)
     full = generate_report(streams=streams, delta_t_min=dtmin, overall_heat_transfer_coefficient=u,
                            network=network, exchanger_cost_model=c_model, utility_cost_model=u_model,
                            emissions_model=e_model)

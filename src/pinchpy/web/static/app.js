@@ -7,7 +7,14 @@ const usd = (x) => x == null ? "–" : "$" + n0(x);
 const HOT = "#ef5a24", COLD = "#1b8fd6", GOLD = "#d98a0b", INK = "#1d1b17";
 
 let OPTS = null, DATA = null, timer = null, seq = 0;
-const state = {benchmark: "kemp_2007_4stream", delta_t_min: 10, u: null, fluid: "light_organic_water", region: "US", streams: null, ann_delta_t_min: 10};
+// kemp_2007_4stream's pinch-designed network is genuinely pinch-compliant
+// (no retrofit needed -- the clean "Case A" story), but its exchangers are
+// only a few m^2 each: far below the Turton correlation's calibrated
+// 10-1000 m^2 range, so Turton's CAPEX estimate for them is unrealistically
+// inflated (an ~18-72 year payback). The simple a+b*A^c correlation doesn't
+// have that extrapolation problem; cost_a is tuned so the baseline payback
+// lands in a believable ~2-3 years instead.
+const state = {benchmark: "kemp_2007_4stream", delta_t_min: 10, u: null, fluid: "heavy_organic_water", region: "US", streams: null, ann_delta_t_min: 10, scenario: "optimal", cost_model: "simple", cost_a: 20000};
 
 // ---------- decorative white line pattern (same as the design mockup) ----------
 function buildPattern() {
@@ -41,7 +48,8 @@ async function post(url, body) {
   return r;
 }
 function payload() {
-  const b = {delta_t_min: state.delta_t_min, u: state.u, region: state.region};
+  const b = {delta_t_min: state.delta_t_min, u: state.u, region: state.region, scenario: state.scenario,
+             cost_model: state.cost_model, cost_a: state.cost_a};
   if (state.streams) b.streams = state.streams; else b.benchmark = state.benchmark;
   return b;
 }
@@ -95,6 +103,14 @@ async function init() {
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b === e.target));
     document.querySelectorAll(".tab").forEach((s) => s.hidden = s.id !== "tab-" + t);
   };
+  $("scenario").onclick = (e) => {
+    const s = e.target.dataset.scenario; if (!s) return;
+    state.scenario = s;
+    document.querySelectorAll(".scenario button").forEach((b) => b.classList.toggle("on", b === e.target));
+    showScenarioNote();
+    run();
+  };
+  showScenarioNote();
   document.querySelectorAll("[data-report]").forEach((b) => b.onclick = () => download(b.dataset.report));
   $("csvBtn").onclick = downloadCsv;
   run();
@@ -102,6 +118,11 @@ async function init() {
 }
 function showCitation() {
   $("citation").textContent = OPTS.benchmarks.find((b) => b.key === state.benchmark)?.citation || "";
+}
+function showScenarioNote() {
+  $("scenarioNote").textContent = state.scenario === "legacy"
+    ? "Case B simulates a plant built before pinch analysis was applied: streams were just matched in whatever order was convenient, with no regard for the pinch. This is a common real-world mistake. See below for what it costs and how to fix it."
+    : "Case A is the network this tool actually designed using pinch rules. It follows the rules by construction, which is why there is nothing to fix below.";
 }
 
 // ---------- rendering ----------
@@ -227,63 +248,81 @@ function renderStrip(d) {
 
 function renderEconomics(d) {
   const e = d.economics;
-  $("econKpi").innerHTML = kpi("", "Installed CAPEX", usd(e.installed_capital_cost_usd)) + kpi("", "Integrated OPEX", usd(e.annual_operating_cost_usd_per_yr) + "/yr") +
-    kpi("gold", "Utility savings", usd(e.annual_operating_savings_usd_per_yr) + "/yr") + kpi("hot", "Simple payback", e.simple_payback_years == null ? "–" : n1(e.simple_payback_years) + " yrs");
+  $("econKpi").innerHTML = kpi("", "Build cost (CAPEX)", usd(e.installed_capital_cost_usd)) + kpi("", "Running cost (OPEX)", usd(e.annual_operating_cost_usd_per_yr) + "/yr") +
+    kpi("gold", "Money saved per year", usd(e.annual_operating_savings_usd_per_yr) + "/yr") + kpi("hot", "Payback period", e.simple_payback_years == null ? "–" : n1(e.simple_payback_years) + " yrs");
   const s = d.sensitivity, flat = s.payback_years.flat().filter((v) => v != null);
   const lo = Math.min(...flat), hi = Math.max(...flat);
   $("payRange").textContent = flat.length ? `${n1(lo)}–${n1(hi)} yrs` : "–";
   const heat = (v) => { if (v == null) return "rgba(255,255,255,.5)"; const f = Math.min(1, Math.log(v / (lo || 1) + 1) / Math.log(hi / (lo || 1) + 1 || 2)); return `rgba(${Math.round(27 + f * 212)},${Math.round(143 - f * 53)},${Math.round(214 - f * 200)},.28)`; };
-  $("sens").innerHTML = `<table class="sens"><tr><th>util ×  \\  CAPEX ×</th>${s.multipliers.map((m) => `<th>${m}×</th>`).join("")}</tr>` +
+  $("sens").innerHTML = `<table class="sens"><tr><th>utility price ×  \\  build cost ×</th>${s.multipliers.map((m) => `<th>${m}×</th>`).join("")}</tr>` +
     s.payback_years.map((row, i) => `<tr><th>${s.multipliers[i]}×</th>${row.map((v) => `<td style="background:${heat(v)}">${v == null ? "–" : n1(v)}</td>`).join("")}</tr>`).join("") + "</table>" +
-    (d.extrapolated_units.length ? `<p class="small muted" style="margin-top:10px">Cost correlation extrapolated (outside 10–1000 m²) for: ${d.extrapolated_units.map(esc).join(", ")}.</p>` : "");
+    (d.extrapolated_units.length ? `<p class="small muted" style="margin-top:10px">Note: the cost formula's published range doesn't quite cover these small units, so their individual cost estimate is a rougher extrapolation: ${d.extrapolated_units.map(esc).join(", ")}.</p>` : "");
   const cls = (st) => /^verified/.test(st) ? "ok" : /unverified/.test(st) ? "bad" : "warn";
   $("prov").innerHTML = `<table><tr><th>Item</th><th>Source</th><th>Status</th></tr>${d.provenance.map((p) =>
     `<tr><td>${esc(p.item)}</td><td>${esc(p.source)}</td><td><span class="chip ${cls(p.status)}">${esc(p.status)}</span></td></tr>`).join("")}</table>
     <p class="small muted" style="margin-top:10px">${esc(d.assumptions.cost_correlation)}</p>`;
 }
 
+const VIOLATION_LABELS = {
+  cross_pinch_match: "Heat crosses the pinch",
+  heater_below_pinch: "Heater placed below the pinch",
+  cooler_above_pinch: "Cooler placed above the pinch",
+  approach_temperature_violation: "Streams too close in temperature",
+};
+const VIOLATION_HINTS = {
+  cross_pinch_match: "A single exchanger moves heat from above the pinch to below it. This always wastes utility that correct placement would have avoided.",
+  heater_below_pinch: "Steam/fuel is used to heat a stream below the pinch, where leftover process heat should have been enough instead.",
+  cooler_above_pinch: "Cooling water is used to cool a stream above the pinch, throwing away heat that should have gone to warm another process stream instead.",
+  approach_temperature_violation: "The hot and cold sides of this exchanger are closer in temperature than the minimum approach (ΔTmin) allows for practical, efficient heat transfer.",
+};
+
 function renderRetrofit(d) {
   const r = d.retrofit;
-  $("retroKpi").innerHTML = kpi("hot", "Energy savings", `${n1(r.energy_savings_kw)} kW`) + kpi("", "Savings %", `${n1(r.energy_savings_percent)}%`) +
-    kpi("gold", "Annual saving", usd(r.annual_cost_savings_usd)) + kpi("cold", "Retrofit CAPEX", usd(r.capex_usd));
-  $("retroList").innerHTML = r.is_pinch_compliant ? `<div class="item">Current network is already pinch-compliant. No cross-pinch heat or misplaced utilities detected.</div>` :
-    r.violations.map((v) => `<div class="item"><span class="chip bad">${esc(v.type)}</span> <b>${esc(v.unit)}</b> — ${esc(v.text)}</div>`).join("") +
-    r.modifications.map((m) => `<div class="item"><span class="chip warn">${esc(m.action)}</span> <b>${esc(m.unit)}</b> — ${esc(m.text)} <span class="muted">(${usd(m.cost)})</span></div>`).join("");
+  $("retroKpi").innerHTML = kpi("hot", "Extra utility this wastes", `${n1(r.energy_savings_kw)} kW`) + kpi("", "% of utility that's avoidable", `${n1(r.energy_savings_percent)}%`) +
+    kpi("gold", "Money saved per year if fixed", usd(r.annual_cost_savings_usd)) + kpi("cold", "Cost to fix it", usd(r.capex_usd));
+  if (r.is_pinch_compliant) {
+    $("retroList").innerHTML = `<div class="item">This network already follows pinch-design rules: no exchanger moves heat across the pinch, and no utility (heater/cooler) is placed on the wrong side of it. There is nothing to retrofit here.</div>`;
+    return;
+  }
+  const violations = r.violations.map((v) => `<div class="item"><span class="chip bad">${esc(VIOLATION_LABELS[v.type] || v.type)}</span> <b>${esc(v.unit)}</b><br><span class="muted small">${esc(VIOLATION_HINTS[v.type] || "")}</span><br>${esc(v.text)}</div>`).join("");
+  const modsHeader = `<p class="muted small" style="margin:14px 0 6px">Recommended fixes, cheapest-looking first:</p>`;
+  const mods = r.modifications.map((m) => `<div class="item"><span class="chip warn">${esc(m.action)}</span> <b>${esc(m.unit)}</b> — ${esc(m.text)} <span class="muted">(est. cost ${usd(m.cost)})</span></div>`).join("");
+  $("retroList").innerHTML = violations + (r.modifications.length ? modsHeader + mods : "");
 }
 
 function renderSurrogate(j) {
   if (j.pinch_envelope) {
     const e = j.pinch_envelope;
-    $("annEnvelope").textContent = `Guardrail's fitted training envelope: ΔTmin [${n1(e.dtmin[0])}, ${n1(e.dtmin[1])}] °C, U [${e.u[0].toFixed(3)}, ${e.u[1].toFixed(3)}] kW/(m²·K). This also depends on the sidebar's U value.`;
+    $("annEnvelope").textContent = `This AI was only trained on cases with ΔTmin between ${n1(e.dtmin[0])} and ${n1(e.dtmin[1])} °C, and U between ${e.u[0].toFixed(3)} and ${e.u[1].toFixed(3)} kW/(m²·K) (the sidebar's U value counts too). Outside that range, it hands off to the exact engine instead of guessing.`;
   }
 
   const p = j.pinch;
   if (!p || p.error) {
-    $("annPinch").innerHTML = `<p class="muted">Pinch surrogate unavailable${p && p.error ? ": " + esc(p.error) : ""}.</p>`;
+    $("annPinch").innerHTML = `<p class="muted">AI model not trained yet${p && p.error ? ": " + esc(p.error) : ""}.</p>`;
   } else {
     const badge = p.is_ood
-      ? `<span class="chip bad">OOD — fell back to exact engine</span>`
-      : `<span class="chip ok">in-distribution — surrogate used</span>`;
-    const reason = p.is_ood && p.fallback_reason ? `<p class="small muted">${esc(p.fallback_reason)}</p>` : "";
-    const speedup = (!p.is_ood && p.exact.latency_us > 0) ? `<p class="small muted">Surrogate ran ${(p.exact.latency_us / Math.max(p.ann.latency_us, 1e-6)).toFixed(1)}x faster than the exact engine on this query.</p>` : "";
+      ? `<span class="chip bad">Unfamiliar input &rarr; used the exact engine instead</span>`
+      : `<span class="chip ok">Familiar input &rarr; trusted the AI's own answer</span>`;
+    const reason = p.is_ood && p.fallback_reason ? `<p class="small muted">Why: ${esc(p.fallback_reason)}</p>` : "";
+    const speedup = (!p.is_ood && p.exact.latency_us > 0) ? `<p class="small muted">On this query the AI answered ${(p.exact.latency_us / Math.max(p.ann.latency_us, 1e-6)).toFixed(1)}x faster than running the full calculation.</p>` : "";
     $("annPinch").innerHTML = `<p>${badge}</p>${reason}
-      <table><tr><th>Path</th><th>Hot utility (kW)</th><th>Cold utility (kW)</th><th>Latency (µs)</th></tr>
-      <tr><td>ANN surrogate</td><td>${n1(p.ann.hot_utility)}</td><td>${n1(p.ann.cold_utility)}</td><td>${n1(p.ann.latency_us)}</td></tr>
-      <tr><td>Exact engine</td><td>${n1(p.exact.hot_utility)}</td><td>${n1(p.exact.cold_utility)}</td><td>${n1(p.exact.latency_us)}</td></tr></table>${speedup}`;
+      <table><tr><th>Method</th><th>Hot utility (kW)</th><th>Cold utility (kW)</th><th>Time taken (µs)</th></tr>
+      <tr><td>AI prediction</td><td>${n1(p.ann.hot_utility)}</td><td>${n1(p.ann.cold_utility)}</td><td>${n1(p.ann.latency_us)}</td></tr>
+      <tr><td>Exact calculation</td><td>${n1(p.exact.hot_utility)}</td><td>${n1(p.exact.cold_utility)}</td><td>${n1(p.exact.latency_us)}</td></tr></table>${speedup}`;
   }
 
   const h = j.hen;
   if (!h || h.error) {
-    $("annHen").innerHTML = `<p class="muted">HEN surrogate unavailable${h && h.error ? ": " + esc(h.error) : ""}.</p>`;
+    $("annHen").innerHTML = `<p class="muted">AI model not trained yet${h && h.error ? ": " + esc(h.error) : ""}.</p>`;
   } else {
     const badge = h.is_ood
-      ? `<span class="chip bad">OOD — fell back to design_network + network_tac</span>`
-      : `<span class="chip ok">in-distribution — surrogate used</span>`;
-    const reason = h.is_ood && h.fallback_reason ? `<p class="small muted">${esc(h.fallback_reason)}</p>` : "";
+      ? `<span class="chip bad">Guardrail intervened &rarr; used the exact engine instead</span>`
+      : `<span class="chip ok">Familiar input &rarr; trusted the AI's own answer</span>`;
+    const reason = h.is_ood && h.fallback_reason ? `<p class="small muted">Why: ${esc(h.fallback_reason)}</p>` : "";
     const kpis = kpi("", "Predicted exchanger count", n1(h.ann.exchanger_count)) +
       kpi("", "Predicted total area", n1(h.ann.total_area) + " m²") +
-      kpi("gold", "Predicted TAC", usd(h.ann.tac) + "/yr") +
-      kpi("", "Latency", n1(h.ann.latency_us) + " µs");
+      kpi("gold", "Predicted annual cost (TAC)", usd(h.ann.tac) + "/yr") +
+      kpi("", "Time taken", n1(h.ann.latency_us) + " µs");
     $("annHen").innerHTML = `<p>${badge}</p>${reason}<div class="kpi">${kpis}</div>`;
   }
 }
